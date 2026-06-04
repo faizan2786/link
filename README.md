@@ -1,101 +1,66 @@
-# link - URL Shortener Service
+# Link: URL Shortener
 
-`link` is a URL shortener HTTP server written in Go. It allows you to shorten long URLs, resolve shortened links back to their original destinations, and track click statistics.
+A concurrent, in-memory URL shortener service written in Go. This is a practical project demonstrating Go's concurrency primitives (`sync.RWMutex`, `sync/atomic`), REST API design, middleware composition, and client-server architecture.
 
-The project is based on the book **[Go by Example](https://www.manning.com/books/go-by-example)** by Inac Gumus.
+## Architecture
 
-## Features
+The project consists of:
+- **`linkd` (Daemon/Server)**: The REST API backend that handles shortening URLs, resolving short keys to original URLs, and atomically tracking click metrics.
+- **`linkc` (Client)**: A command-line client to interact with the shortener service.
 
-- **URL Shortening**: Convert long URLs into short, 8-character keys.
-- **Custom Keys**: Optionally specify custom keys for your shortened links.
-- **Link Resolution**: Resolve shortened keys back to their original URLs.
-- **Click Tracking**: Track the number of times each shortened link is visited.
-- **Link Updates**: Update the destination URL for an existing shortened link.
-- **Health Check**: Simple endpoint to verify server health.
-- **Validation**: Prevents self-referential links and validates URLs.
+<img src="./architecture-diagram.png" alt="Architecture Diagram" width="500"/>
+
+### Internal Packages
+
+- **`internal/httpio`**: HTTP I/O utilities. Defines a chainable `Handler` type (a `func(w, r) Handler` where each handler returns its next step), a `Responder` with pre-built handlers for JSON, text, redirect, and error responses, a `JsonDecoder` that reads, unmarshals, and optionally validates request bodies via a `Validate() error` interface, and a `MaxBytesReader` that unwraps wrapped `ResponseWriter`s before applying a size limit.
+- **`internal/hlog`**: Request logging middleware. Captures response `StatusCode` and `Duration` via composable `MiddlewareFunc` wrappers and logs each request with structured attributes using `log/slog`.
+- **`internal/traceid`**: Distributed tracing utilities. Generates UUID-based trace IDs, propagates them through `context.Context`, and enriches every `slog` log record with the trace ID via a custom `slog.Handler`.
+
+## Features & Details
+
+* **Concurrency**: Utilizes `sync.RWMutex` for safe concurrent access to the in-memory store and `sync/atomic` for race-free click tracking.
+* **Chainable Handlers**: The `httpio.Handler` type enables a clean handler-chaining pattern — each handler returns its next step, and `ServeHTTP` drives the chain. This avoids third-party router dependencies while keeping handler logic composable.
+* **JSON & Form Support**: The `/shorten` endpoint accepts both `application/json` and `application/x-www-form-urlencoded` request bodies, with a 4 KB request size limit to guard against oversized payloads.
+* **REST Endpoints**:
+  * `GET /`: Health check.
+  * `POST /shorten`: Shorten a URL (accepts JSON or form data; returns `{"key": "<key>"}` on success).
+  * `GET /resolve/{key}`: Resolve a shortened key to its original URL (HTTP 302 redirect) and increment its click counter.
+  * `PUT /update/{key}`: Update the destination URL for an existing key.
+* **Observability**: Every request is logged with method, URL, status code, and duration. A UUID trace ID is injected into each request's context and automatically attached to all related log records via a custom `slog.Handler`.
 
 ## Usage
 
-Start the server:
-
+### Running the Server
+Start the daemon with optional flags:
 ```bash
-go run ./cmd/linkd/main.go [options]
+go run ./cmd/linkd/main.go
+go run ./cmd/linkd/main.go -addr localhost:9090 -timeout.read 2s -timeout.idle 10s
 ```
 
-### Options
+| Flag | Default | Description |
+|---|---|---|
+| `-addr` | `localhost:8080` | Address to listen on |
+| `-timeout.read` | `1s` | HTTP server read timeout |
+| `-timeout.idle` | `5s` | Idle connection timeout |
 
-- `-addr`: Address to start the HTTP server on (default: `localhost:8080`).
-- `-timeout.read`: HTTP server's read request timeout (default: `1s`).
-- `-timeout.idle`: HTTP server's idle connection timeout (default: `5s`).
-
-**Example:**
-
-Start the server on `localhost:8080`:
-
+### Running the Client
+Use the client to interact with the API:
 ```bash
-go run ./cmd/linkd/main.go -addr localhost:8080
+go run ./cmd/linkc/main.go
 ```
 
-### API Endpoints
-
-**Health Check:**
-```bash
-GET /
-```
-
-**Shorten a URL:**
-```bash
-POST /shorten
-```
-Form data: `url` (required), `key` (optional)
-
-**Resolve a shortened link:**
-```bash
-GET /resolve/{key}
-```
-
-**Update a shortened link:**
-```bash
-PUT /update/{key}
-```
-Form data: new `url` (required)
-
-## Project Structure
-
-### Package `link`
-
-The core library containing the URL shortening logic.
-
-**`link.go`**: Defines the `Link` and `Key` types with validation logic. Contains error types for handling various failure scenarios.
-
-**`shorten.go`**: Implements the `Shortener` **service** with methods to `Shorten`, `Resolve`, and `Update` links. Manages in-memory storage and click tracking.
-
-**`rest/handlers.go`**: HTTP request handlers for all API endpoints. Converts HTTP requests into the shortener service calls and handles error responses.
-
-**`rest/client.go`**: HTTP client for programmatic access to the link service.
-
-### CLI `cmd/linkd`
-
-The HTTP server command-line interface for running the link service (uses `rest/handlers`).
-
-- **`main.go`**: Handles command-line argument parsing, server configuration, and HTTP route registration.
-
-### CLI `cmd/linkc`
-
-A simple client CLI for interacting with the link service (uses `rest/client`).
-
-- **`main.go`**: Command-line interface for shortening and resolving links.
+The `linkc` CLI supports the following commands:
+* `health`: Check the server status.
+* `shorten <link> [key]`: Shorten a given link with an optional custom key.
+* `resolve <key>`: Resolve a shortened key back to its original link.
+* `update <key> <link>`: Update the destination link for an existing key.
 
 ## Testing
 
-Run the test suite:
+To run the tests, data race tests, and benchmarks for this specific project:
 
 ```bash
 go test ./...
-```
-
-Benchmark tests:
-
-```bash
-go test -bench=. ./...
+go test -race ./...
+go test -run=' ' -bench=. ./...
 ```

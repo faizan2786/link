@@ -21,9 +21,9 @@ func newTestServer(t *testing.T) (*httptest.Server, *link.Shortener) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", HealthCheckHandler)
-	mux.HandleFunc("POST /shorten", ShortenHandler(lg, sh))
-	mux.HandleFunc("GET /resolve/{key}", ResolveHandler(lg, sh))
-	mux.HandleFunc("PUT /update/{key}", UpdateHandler(lg, sh))
+	mux.Handle("POST /shorten", ShortenHandler(lg, sh))
+	mux.Handle("GET /resolve/{key}", ResolveHandler(lg, sh))
+	mux.Handle("PUT /update/{key}", UpdateHandler(lg, sh))
 
 	ts := httptest.NewServer(mux)
 	return ts, sh

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/faizan2786/link"
+	"github.com/faizan2786/link/internal/hlog"
+	"github.com/faizan2786/link/internal/traceid"
 	"github.com/faizan2786/link/rest"
 )
 
@@ -90,6 +92,10 @@ func parseArgs(writer io.Writer, args []string, cfg *config) error {
 
 func runServer(_ context.Context, cfg *config) error {
 
+	// create a new logger with a trace log handler
+	traceLogHandler := traceid.NewLogHandler(cfg.lg.Handler())
+	lg := slog.New(traceLogHandler)
+
 	// create a new shortener service instance
 	sh := link.NewShortener(cfg.addr)
 
@@ -100,21 +106,24 @@ func runServer(_ context.Context, cfg *config) error {
 	mux.HandleFunc("GET /", rest.HealthCheckHandler)
 
 	// register POST request to shorten urls
-	mux.HandleFunc("POST /shorten", rest.ShortenHandler(cfg.lg, sh))
+	mux.Handle("POST /shorten", rest.ShortenHandler(lg, sh))
 
 	// register GET request to resolve shortened URLs
 	// (The {key} is called a wildcard - a variable that captures the value at that path in the request
 	// The mux extracts the value from the path and makes it available via r.PathValue("wildcard_name") i.e. r.PathValue("key") in this case
 	// For example, a request to /resolve/abc123 will set key="abc123")
-	mux.HandleFunc("GET /resolve/{key}", rest.ResolveHandler(cfg.lg, sh))
+	mux.Handle("GET /resolve/{key}", rest.ResolveHandler(lg, sh))
 
 	// register PUT request to update destination links for existing key
-	mux.HandleFunc("PUT /update/{key}", rest.UpdateHandler(cfg.lg, sh))
+	mux.Handle("PUT /update/{key}", rest.UpdateHandler(lg, sh))
+
+	// get a logging middleware to log all incoming requests
+	middleware := hlog.MiddlewareWithLogging(lg)
 
 	// create a http server with required options and register our muxer as it's Handler
 	server := &http.Server{
 		Addr:        cfg.addr,
-		Handler:     mux,
+		Handler:     traceid.Middleware(middleware(mux)), // wrap the mux in our middleware
 		ReadTimeout: cfg.readTimeout,
 		IdleTimeout: cfg.idleTimeout,
 	}

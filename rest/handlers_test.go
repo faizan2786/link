@@ -45,7 +45,36 @@ func TestShorten(t *testing.T) {
 	handler := ShortenHandler(lg, sh)
 
 	// call the handler
-	handler(response, request)
+	handler.ServeHTTP(response, request)
+
+	// test the status code
+	if response.Code != http.StatusCreated {
+		t.Fatalf("got status code = %d; want code = %d", response.Code, http.StatusCreated)
+	}
+
+	// test the response
+	if got := response.Body.String(); !strings.Contains(got, "mytestkey") {
+		t.Fatalf("got response = %q; want contains = %q", got, "mytestkey")
+	}
+}
+
+func TestShorten_JSON(t *testing.T) {
+
+	body := strings.NewReader(`{"url":"http://www.mytesturl.com","key":"mytestkey"}`)
+
+	// prepare a post request
+	request := httptest.NewRequest(http.MethodPost, "/", body)
+	request.Header.Set("Content-Type", "application/json")
+
+	response := httptest.NewRecorder() // a fake response write to capture the handler's response
+
+	// create a shorten handler
+	sh := link.NewShortener("")
+	lg := slog.New(slog.DiscardHandler)
+	handler := ShortenHandler(lg, sh)
+
+	// call the handler
+	handler.ServeHTTP(response, request)
 
 	// test the status code
 	if response.Code != http.StatusCreated {
@@ -79,7 +108,7 @@ func TestResolve(t *testing.T) {
 	handler := ResolveHandler(lg, sh)
 
 	// call the handler
-	handler(response, request)
+	handler.ServeHTTP(response, request)
 
 	// test the status code (should be 302 Found for redirect)
 	if response.Code != http.StatusFound {
@@ -115,7 +144,7 @@ func TestUpdate(t *testing.T) {
 
 	// call the handler
 	handler := UpdateHandler(lg, sh)
-	handler(response, request)
+	handler.ServeHTTP(response, request)
 
 	// test the status code (should be 302 Found for redirect)
 	if response.Code != http.StatusOK {

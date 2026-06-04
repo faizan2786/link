@@ -8,70 +8,108 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 
 	"github.com/faizan2786/link"
+	"github.com/faizan2786/link/internal/httpio"
 )
+
+// a helper function to get a new [httpio.Responder]
+func newResponder(lg *slog.Logger) *httpio.Responder {
+	// define an error callback that responds with an http error
+	err := func(err error) httpio.Handler {
+		return func(w http.ResponseWriter, r *http.Request) httpio.Handler {
+			setHttpError(w, r, lg, err)
+			return nil // end the Hanlder chain
+		}
+	}
+	return httpio.NewResponder(err)
+}
 
 // a function to serve health check requests
 func HealthCheckHandler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprint(w, "OK") // writes "OK" to the http response writer (with default status = "200")
 }
 
-// returns a handler to shorten urls
-func ShortenHandler(lg *slog.Logger, sh *link.Shortener) http.HandlerFunc {
+// returns a [httpio.Handler] to shorten urls
+func ShortenHandler(lg *slog.Logger, sh *link.Shortener) http.Handler {
+	// create a new Responder
+	res := newResponder(lg)
 
-	return func(w http.ResponseWriter, r *http.Request) {
-		// extract url and key (optional) from the request's body (i.e. form data)
-		l := link.Link{
-			RawURL: r.PostFormValue("url"),
-			Key:    link.Key(r.PostFormValue("key")),
-		}
+	// [httpio.Handler] is a chainable [http.Handler]
+	return httpio.Handler(
+		func(w http.ResponseWriter, r *http.Request) httpio.Handler {
+			mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			isJSON := mediaType == "application/json"
 
-		key, err := sh.Shorten(l)
-		if err != nil {
-			setHttpError(w, r, lg, err)
-			return
-		}
+			var l link.Link
+			if isJSON {
+				// use a maxByteReader to limit the request to reading to 4KB
+				limitReader := httpio.MaxBytesReader(w, r.Body, 4096)
+				err := httpio.JsonDecoder(limitReader, &l)
+				if err != nil {
+					return res.Error("%w: %w", err, link.ErrBadRequest)
+				}
+			} else {
+				l = link.Link{
+					RawURL: r.PostFormValue("url"),
+					Key:    link.Key(r.PostFormValue("key")),
+				}
+			}
 
-		// return status and the key
-		w.WriteHeader(http.StatusCreated)
-		fmt.Fprint(w, key)
-	}
+			key, err := sh.Shorten(l)
+			if err != nil {
+				return res.Error("shortening: %w", err)
+			}
+			if isJSON {
+				return res.Json(http.StatusCreated, map[string]link.Key{"key": key})
+			}
+			return res.Text(http.StatusCreated, string(key))
+		},
+	)
 }
 
 // returns a handler to resolve shorten [link.Link]s
-func ResolveHandler(lg *slog.Logger, sh *link.Shortener) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		key := r.PathValue("key") // extract "key" wildcard from the path request
-		lg.Info("key retrieved from the URL", "key", key)
+func ResolveHandler(lg *slog.Logger, sh *link.Shortener) http.Handler {
+	res := newResponder(lg)
 
-		l, err := sh.Resolve(link.Key(key))
-		if err != nil {
-			setHttpError(w, r, lg, err)
-			return
-		}
+	return httpio.Handler(
+		func(w http.ResponseWriter, r *http.Request) httpio.Handler {
+			key := r.PathValue("key") // extract "key" wildcard from the path request
+			lg.Info("key retrieved from the URL", "key", key)
 
-		// return redirect response
-		http.Redirect(w, r, l.RawURL, http.StatusFound)
-	}
+			l, err := sh.Resolve(link.Key(key))
+			if err != nil {
+				return res.Error("resolving: %w", err)
+			}
+
+			// return redirect response
+			return res.Redirect(http.StatusFound, l.RawURL)
+		},
+	)
 }
 
 // returns a handler to update destination [link.Link]s
-func UpdateHandler(lg *slog.Logger, sh *link.Shortener) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		key := r.PathValue("key")     // extract key from the path
-		url := r.PostFormValue("url") // extract new url from the form
+func UpdateHandler(lg *slog.Logger, sh *link.Shortener) http.Handler {
+	res := newResponder(lg)
 
-		err := sh.Update(link.Key(key), link.Link{RawURL: url})
-		if err != nil {
-			setHttpError(w, r, lg, err)
-		}
+	return httpio.Handler(
+		func(w http.ResponseWriter, r *http.Request) httpio.Handler {
+			key := r.PathValue("key")     // extract key from the path
+			url := r.PostFormValue("url") // extract new url from the form
 
-		// return the success status
-		w.WriteHeader(http.StatusOK)
-	}
+			err := sh.Update(link.Key(key), link.Link{RawURL: url})
+			if err != nil {
+				return res.Error("updating: %w", err)
+			}
+
+			// return the success status
+			w.WriteHeader(http.StatusOK)
+			return nil
+		},
+	)
 }
 
 // sets a corresponding http error response based on the provided error

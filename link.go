@@ -23,7 +23,7 @@ type Key string
 // a URL string with its [Key].
 type Link struct {
 	// RawURL is the original URL of the link.
-	RawURL string
+	RawURL string `json:"url"`
 	// Key is the shortened key of the URL.
 	Key Key
 	// Clicks is the number of times the link has been visited

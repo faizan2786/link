@@ -1,0 +1,9 @@
+*.out
+*.test
+*.txt
+.DS_Store
+AGENTS.md
+
+# Folders to ignore
+.vscode/
+bin/

@@ -103,8 +103,8 @@ func (sh *Shortener) Update(key Key, dst Link) error {
 		return fmt.Errorf("retrieving: no link associated with the key %q: %w", key, ErrNotFound)
 	}
 
-	// if found, replace the associated link
-	sh.links[key] = &dst
+	// if found, update only the destination URL to preserve clicks and key
+	sh.links[key].RawURL = dst.RawURL
 
 	return nil
 }
